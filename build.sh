@@ -13,8 +13,8 @@ rm -rf build && mkdir -p "$BUILD/Contents/MacOS" "$BUILD/Contents/Resources" "$B
 
 echo "› Compiling"
 swiftc -O -parse-as-library -target arm64-apple-macos14.0 \
-  -framework SwiftUI -framework WebKit -framework AppKit \
-  Sources/main.swift -o "$BUILD/Contents/MacOS/SASSync"
+  -framework SwiftUI -framework WebKit -framework AppKit -framework CoreImage \
+  Sources/main.swift Shared/Models.swift -o "$BUILD/Contents/MacOS/SASSync"
 
 echo "› Icon"
 [ -f Resources/AppIcon.icns ] || python3 Resources/make_icon.py

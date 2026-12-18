@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Merged with the build-generated Info.plist (GENERATE_INFOPLIST_FILE = YES). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.ianxie.sassync.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>sassync</string></array>
+		</dict>
+	</array>
+	<!-- The Mac server speaks plain HTTP on the home network / Tailscale (Tailscale itself is encrypted). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

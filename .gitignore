@@ -4,6 +4,8 @@ build/
 *.iconset/
 .build/
 DerivedData/
+xcuserdata/
+*.xcuserstate
 
 # Python
 __pycache__/

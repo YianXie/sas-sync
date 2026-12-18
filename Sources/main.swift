@@ -6,6 +6,7 @@
 // and Hermes cron jobs; this app is the control panel.
 
 import AppKit
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 import WebKit
 
@@ -17,171 +18,12 @@ enum Paths {
     static let bulletinCLI = hermes.appendingPathComponent("scripts/sas_bulletin_cli.sh").path
     static let tasksCLI = hermes.appendingPathComponent("scripts/sas_tasks_cli.sh").path
     static let enewsCLI = hermes.appendingPathComponent("scripts/sas_enews_cli.sh").path
+    static let serverCLI = hermes.appendingPathComponent("scripts/sas_server_cli.sh").path
     static let outDir = hermes.appendingPathComponent("sas_bulletins")
     static let enewsDir = outDir.appendingPathComponent("enews")
     static let enewsURL = URL(string: "https://www.sas.edu.sg/enews")!
     static let config = outDir.appendingPathComponent("config.json")
     static let profile = outDir.appendingPathComponent("profile.md")
-}
-
-// MARK: - Models
-
-struct Bulletin: Codable, Identifiable, Hashable {
-    let id: String
-    let subject: String
-    let received: String
-    let stamp: String
-    let summarized: Bool
-    let has_page: Bool
-    let page: String
-
-    var date: Date? { Fmt.ymd.date(from: stamp) }
-    var title: String {
-        guard let d = date else { return subject }
-        let f = DateFormatter(); f.dateFormat = "EEE, MMM d"
-        return f.string(from: d)
-    }
-}
-
-struct SchoolTask: Codable, Identifiable, Hashable {
-    let id: String
-    let list: String
-    let title: String
-    let due: String
-    let when: String
-    let course: String
-    let link: String
-    let notes: String
-    let completed: Bool
-    let toddle: Bool
-
-    var dueDate: Date? { due.isEmpty ? nil : Fmt.ymd.date(from: due) }
-}
-
-struct LastPublish: Codable, Equatable { let stamp: String?; let title: String?; let time: Double? }
-
-struct ENewsIssue: Codable, Identifiable, Hashable {
-    let id: String          // issue date, YYYY-MM-DD
-    let stamp: String
-    let title: String
-    let summarized: Bool
-    let has_page: Bool
-    let page: String        // rendered summary
-    let raw: String         // archived copy of the eNews page
-    let live: Bool          // currently at sas.edu.sg/enews
-
-    var tag: String { "enews:" + id }
-    var shortTitle: String {
-        guard let d = Fmt.ymd.date(from: stamp) else { return title }
-        let f = DateFormatter(); f.dateFormat = "EEE, MMM d"
-        return f.string(from: d)
-    }
-}
-
-struct ENewsList: Codable { let issues: [ENewsIssue]; let error: String?; let url: String? }
-
-struct ENewsStatus: Codable {
-    var regen_pending: Bool = false
-    var regen_id: String?
-    var last_publish: LastPublish?
-}
-
-struct JobInfo: Codable {
-    var found: Bool = false
-    var enabled: Bool = false
-    var next_run: String?
-    var last_run: String?
-    var last_status: String?
-}
-
-struct StatusInfo: Codable {
-    var signed_in: Bool = false
-    var offline: Bool = false
-    var email: String?
-    var error: String?
-    var regen_pending: Bool = false
-    var regen_id: String?
-    var last_publish: LastPublish?
-    var jobs: [String: JobInfo]?
-
-    func job(_ k: String) -> JobInfo { jobs?[k] ?? JobInfo() }
-}
-
-struct SyncInfo: Codable {
-    let time: Double?
-    let ok: Bool?
-    let added: [[String]]?
-    let updated: [[String]]?
-    let error: String?
-}
-
-struct TasksStatus: Codable {
-    var signed_in: Bool = false
-    var offline: Bool = false
-    var error: String?
-    var last_sync: SyncInfo?
-}
-
-struct Config: Codable, Equatable {
-    var for_you = true
-    var for_you_max = 6
-    var deadline_window_days = 3
-    var star_deadlines_only_if_relevant = true
-    var college_list_only = false
-    var also_new = true
-    var everything_else = true
-    var notifications = true
-    var post_to_chat = true
-    var extra_instructions = ""
-    var tasks_notifications = true
-    var tasks_lookahead_days = 28
-    var enews_notifications = true
-    var enews_post_to_chat = false
-    var enews_include_other_divisions = false
-    var enews_extra_instructions = ""
-
-    init() {}
-    // Tolerant decoding: missing keys fall back to defaults.
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = Config()
-        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decode(T.self, forKey: k)) ?? def }
-        for_you = v(.for_you, d.for_you)
-        for_you_max = v(.for_you_max, d.for_you_max)
-        deadline_window_days = v(.deadline_window_days, d.deadline_window_days)
-        star_deadlines_only_if_relevant = v(.star_deadlines_only_if_relevant, d.star_deadlines_only_if_relevant)
-        college_list_only = v(.college_list_only, d.college_list_only)
-        also_new = v(.also_new, d.also_new)
-        everything_else = v(.everything_else, d.everything_else)
-        notifications = v(.notifications, d.notifications)
-        post_to_chat = v(.post_to_chat, d.post_to_chat)
-        extra_instructions = v(.extra_instructions, d.extra_instructions)
-        tasks_notifications = v(.tasks_notifications, d.tasks_notifications)
-        tasks_lookahead_days = v(.tasks_lookahead_days, d.tasks_lookahead_days)
-        enews_notifications = v(.enews_notifications, d.enews_notifications)
-        enews_post_to_chat = v(.enews_post_to_chat, d.enews_post_to_chat)
-        enews_include_other_divisions = v(.enews_include_other_divisions, d.enews_include_other_divisions)
-        enews_extra_instructions = v(.enews_extra_instructions, d.enews_extra_instructions)
-    }
-}
-
-enum Fmt {
-    static let ymd: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX"); return f
-    }()
-    static func relative(_ ts: Double?) -> String {
-        guard let ts else { return "never" }
-        let r = RelativeDateTimeFormatter(); r.unitsStyle = .full
-        return r.localizedString(for: Date(timeIntervalSince1970: ts), relativeTo: Date())
-    }
-    static func iso(_ s: String) -> String {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let d = f.date(from: s) ?? { f.formatOptions = [.withInternetDateTime]; return f.date(from: s) }()
-        guard let d else { return s }
-        let o = DateFormatter(); o.dateFormat = "EEE MMM d, h:mm a"
-        return o.string(from: d)
-    }
 }
 
 // MARK: - Backend (runs the Python CLIs)
@@ -228,8 +70,6 @@ enum Backend {
     }
 }
 
-struct OKResult: Codable { let ok: Bool; let output: String? }
-
 // MARK: - App state
 
 @MainActor
@@ -253,6 +93,10 @@ final class AppModel: ObservableObject {
     @Published var banner: String?
     @Published var pageVersion = 0
     @Published var showSignIn = false
+    @Published var server: ServerInfo?
+    @Published var serverBusy = false
+    @Published var pauseBusy = false
+    @Published var showPauseSheet = false
 
     private var saveTask: Task<Void, Never>?
 
@@ -406,6 +250,38 @@ final class AppModel: ObservableObject {
         if let st = (await Backend.json(StatusInfo.self, Paths.bulletinCLI, ["status"])).0 { status = st }
     }
 
+    /// Pause every automatic job. `until` nil = until resumed by hand; otherwise the Mac resumes by itself.
+    func pauseAll(until: Date?) async {
+        pauseBusy = true
+        let args = ["pause"] + (until.map { [String($0.timeIntervalSince1970)] } ?? [])
+        let (res, err) = await Backend.json(OKResult.self, Paths.bulletinCLI, args)
+        if let st = (await Backend.json(StatusInfo.self, Paths.bulletinCLI, ["status"])).0 { status = st }
+        banner = res?.ok == true ? "Automatic checks paused \(status.pause?.untilText ?? "")."
+            : "Couldn't pause: \(res?.output ?? err)"
+        pauseBusy = false
+    }
+
+    func resumeAll() async {
+        pauseBusy = true
+        let (res, err) = await Backend.json(OKResult.self, Paths.bulletinCLI, ["resume"])
+        if let st = (await Backend.json(StatusInfo.self, Paths.bulletinCLI, ["status"])).0 { status = st }
+        banner = res?.ok == true ? "Automatic checks are back on." : "Couldn't resume: \(res?.output ?? err)"
+        pauseBusy = false
+    }
+
+    // MARK: iPhone access (sas_server.py LaunchAgent)
+    func loadServer() async {
+        server = (await Backend.json(ServerInfo.self, Paths.serverCLI, ["info"])).0
+    }
+
+    func serverAction(_ cmd: String) async {
+        serverBusy = true
+        let (res, err) = await Backend.json(OKResult.self, Paths.serverCLI, [cmd])
+        if res?.ok != true { banner = "iPhone access: \(res?.output ?? err)" }
+        await loadServer()
+        serverBusy = false
+    }
+
     // MARK: Sign-in (one Google sign-in shared by both features)
     func startSignIn() async -> Bool {
         let r = await Backend.run(Paths.bulletinCLI, ["auth-url"])
@@ -508,6 +384,7 @@ struct ContentView: View {
             ToolbarItem(placement: .navigation) { StatusPill() }
             ToolbarItemGroup(placement: .primaryAction) {
                 if model.loading { ProgressView().controlSize(.small) }
+                PauseMenu()
                 Button { Task { await model.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r")
                     .help("Refresh")
@@ -526,7 +403,68 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $model.showSignIn) { SignInSheet().environmentObject(model) }
+        .sheet(isPresented: $model.showPauseSheet) { PauseSheet().environmentObject(model) }
         .frame(minWidth: 880, minHeight: 580)
+    }
+}
+
+/// Toolbar control: pause all automatic jobs (holidays) and resume them by hand or on a date.
+struct PauseMenu: View {
+    @EnvironmentObject var model: AppModel
+
+    func after(days: Int) -> Date { Date().addingTimeInterval(Double(days) * 86400) }
+
+    var body: some View {
+        let paused = model.status.paused
+        Menu {
+            if paused {
+                Text("Paused \(model.status.pause?.untilText ?? "")")
+                Button("Resume Now") { Task { await model.resumeAll() } }
+                Divider()
+                Button("Change Resume Date…") { model.showPauseSheet = true }
+                if model.status.pause?.until != nil {
+                    Button("Stay Paused Until I Resume") { Task { await model.pauseAll(until: nil) } }
+                }
+            } else {
+                Button("Pause Until I Resume") { Task { await model.pauseAll(until: nil) } }
+                Divider()
+                Button("Pause for 1 Day") { Task { await model.pauseAll(until: after(days: 1)) } }
+                Button("Pause for 1 Week") { Task { await model.pauseAll(until: after(days: 7)) } }
+                Button("Pause for 2 Weeks") { Task { await model.pauseAll(until: after(days: 14)) } }
+                Button("Pause Until a Date…") { model.showPauseSheet = true }
+            }
+        } label: {
+            Label(paused ? "Paused" : "Pause", systemImage: paused ? "pause.circle.fill" : "pause.circle")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(paused ? .orange : .primary)
+        }
+        .disabled(model.pauseBusy)
+        .help(paused ? "Automatic checks are paused \(model.status.pause?.untilText ?? "")"
+                     : "Pause all automatic checks (bulletin, eNews, Toddle)")
+    }
+}
+
+struct PauseSheet: View {
+    @EnvironmentObject var model: AppModel
+    @State private var date = Calendar.current.startOfDay(for: Date().addingTimeInterval(7 * 86400))
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Pause automatic checks").font(.title3.bold())
+            Text("No bulletin or eNews summaries and no Toddle syncs until this date. They turn back on by themselves — the Mac only needs to be awake at some point after it.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            DatePicker("Resume on", selection: $date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+            HStack {
+                Spacer()
+                Button("Cancel") { model.showPauseSheet = false }.keyboardShortcut(.cancelAction)
+                Button("Pause") {
+                    model.showPauseSheet = false
+                    Task { await model.pauseAll(until: date) }
+                }.keyboardShortcut(.defaultAction).disabled(date <= Date())
+            }
+        }
+        .padding(20).frame(width: 400)
+        .onAppear { if let u = model.status.pause?.until { date = Date(timeIntervalSince1970: u) } }
     }
 }
 
@@ -868,8 +806,22 @@ struct SettingsView: View {
     @EnvironmentObject var model: AppModel
 
     func scheduleBinding(_ which: String) -> Binding<Bool> {
-        Binding(get: { model.status.job(which).enabled },
+        Binding(get: { model.status.jobOn(which) },
                 set: { on in Task { await model.setSchedule(on, which) } })
+    }
+
+    /// Shown at the top of each tab with schedule switches while everything is paused.
+    @ViewBuilder var pausedNote: some View {
+        if model.status.paused {
+            Section {
+                HStack {
+                    Label("Paused \(model.status.pause?.untilText ?? "")", systemImage: "pause.circle.fill")
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Resume Now") { Task { await model.resumeAll() } }.disabled(model.pauseBusy)
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -877,6 +829,7 @@ struct SettingsView: View {
             bulletinTab.tabItem { Label("Bulletin", systemImage: "newspaper") }
             enewsTab.tabItem { Label("eNews", systemImage: "envelope.open") }
             assignmentsTab.tabItem { Label("Assignments", systemImage: "checklist") }
+            iPhoneTab.tabItem { Label("iPhone", systemImage: "iphone") }
             accountTab.tabItem { Label("Account", systemImage: "person.crop.circle") }
         }
         .frame(width: 540)
@@ -886,6 +839,7 @@ struct SettingsView: View {
 
     var bulletinTab: some View {
         Form {
+            pausedNote
             Section {
                 Toggle("⭐ “For you” section", isOn: $model.config.for_you)
                 Stepper("Up to \(model.config.for_you_max) items", value: $model.config.for_you_max, in: 1...12)
@@ -920,7 +874,7 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Automatic summaries (weekdays, checks 3–7 PM)", isOn: scheduleBinding("bulletin"))
-                    .disabled(!model.status.job("bulletin").found)
+                    .disabled(!model.status.job("bulletin").found || model.status.paused)
                 Toggle("macOS notification", isOn: $model.config.notifications)
                 Toggle("Also post to Hermes Bot Chat", isOn: $model.config.post_to_chat)
                 if let next = model.status.job("bulletin").next_run, model.status.job("bulletin").enabled {
@@ -948,6 +902,7 @@ struct SettingsView: View {
 
     var enewsTab: some View {
         Form {
+            pausedNote
             Section {
                 Toggle("Include Elementary, Middle School and Alumni sections", isOn: $model.config.enews_include_other_divisions)
                 TextField("Extra instructions", text: $model.config.enews_extra_instructions,
@@ -959,7 +914,7 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Automatic summary (Thu & Fri, checks 3–8 PM)", isOn: scheduleBinding("enews"))
-                    .disabled(!model.status.job("enews").found)
+                    .disabled(!model.status.job("enews").found || model.status.paused)
                 Toggle("macOS notification", isOn: $model.config.enews_notifications)
                 Toggle("Also post to Hermes Bot Chat", isOn: $model.config.enews_post_to_chat)
                 if let next = model.status.job("enews").next_run, model.status.job("enews").enabled {
@@ -982,11 +937,12 @@ struct SettingsView: View {
 
     var assignmentsTab: some View {
         Form {
+            pausedNote
             Section {
                 Toggle("Automatic sync every 2 hours (7 AM – 11 PM)", isOn: scheduleBinding("tasks"))
-                    .disabled(!model.status.job("tasks").found)
+                    .disabled(!model.status.job("tasks").found || model.status.paused)
                 Toggle("Turn Toddle announcements into tasks (AI)", isOn: scheduleBinding("announcements"))
-                    .disabled(!model.status.job("announcements").found)
+                    .disabled(!model.status.job("announcements").found || model.status.paused)
                 Toggle("Notify me when new assignments are added", isOn: $model.config.tasks_notifications)
                 Stepper("Look ahead \(model.config.tasks_lookahead_days) days on the Toddle calendar",
                         value: $model.config.tasks_lookahead_days, in: 7...90, step: 7)
@@ -1005,6 +961,61 @@ struct SettingsView: View {
         .frame(minHeight: 340)
     }
 
+    var iPhoneTab: some View {
+        Form {
+            Section {
+                Toggle("Allow SAS Sync on my iPhone", isOn: Binding(
+                    get: { model.server?.enabled ?? false },
+                    set: { on in Task { await model.serverAction(on ? "enable" : "disable") } }))
+                    .disabled(model.server == nil || model.serverBusy)
+                if let s = model.server, s.enabled {
+                    LabeledContent("Server") {
+                        HStack(spacing: 6) {
+                            Circle().fill(s.running ? .green : .red).frame(width: 8, height: 8)
+                            Text(s.running ? "Running on port \(s.port)" : "Not running — see \(s.log)")
+                        }
+                    }
+                }
+            } header: { Text("iPhone access") } footer: {
+                Text("Runs a small server on this Mac so the SAS Sync iPhone app can read summaries, sync and complete assignments, and change settings. Everything still runs here — keep the Mac awake.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let s = model.server, s.enabled {
+                Section {
+                    HStack(alignment: .top, spacing: 16) {
+                        if let qr = QRCode.image(s.pair_url) {
+                            Image(nsImage: qr).interpolation(.none).resizable().frame(width: 170, height: 170)
+                                .padding(8).background(.white, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Scan with the iPhone Camera app, then tap “Open in SAS Sync”.")
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Copy Pairing Link") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(s.pair_url, forType: .string)
+                                model.banner = "Pairing link copied."
+                            }
+                            Button("New Token (Unpair Phones)") { Task { await model.serverAction("rotate-token") } }
+                                .disabled(model.serverBusy)
+                        }
+                    }
+                } header: { Text("Pair your iPhone") } footer: {
+                    Text("The QR code contains a secret token — don't share it.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    ForEach(s.urls, id: \.self) { Text($0).textSelection(.enabled).font(.callout.monospaced()) }
+                    if !s.tailscale {
+                        Text("Away from home (e.g. on school Wi-Fi), the phone can't reach this Mac directly. Turn on Tailscale on both devices, then pair again so the Tailscale address is included.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } header: { Text("Addresses the iPhone will try") }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minHeight: 460)
+        .task { await model.loadServer() }
+    }
+
     var accountTab: some View {
         Form {
             Section {
@@ -1019,6 +1030,29 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(minHeight: 220)
+    }
+}
+
+struct ServerInfo: Codable {
+    let enabled: Bool
+    let running: Bool
+    let port: Int
+    let urls: [String]
+    let tailscale: Bool
+    let pair_url: String
+    let log: String
+}
+
+enum QRCode {
+    static func image(_ text: String) -> NSImage? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(text.utf8)
+        f.correctionLevel = "M"
+        guard let out = f.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else { return nil }
+        let rep = NSCIImageRep(ciImage: out)
+        let img = NSImage(size: rep.size)
+        img.addRepresentation(rep)
+        return img
     }
 }
 

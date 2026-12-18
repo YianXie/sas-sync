@@ -254,6 +254,7 @@ def cmd_status():
     out["regen_id"] = req.get("id")
     out["last_publish"] = _load_json(LAST_PUB, None)
     out["jobs"] = {k: _job_info(v) for k, v in JOBS.items()}
+    out["pause"] = pause_info()
     print(json.dumps(out))
 
 
@@ -313,6 +314,98 @@ def cmd_regen(mid):
 def cmd_schedule(on, which="bulletin"):
     r = subprocess.run([find_hermes(), "cron", "resume" if on else "pause", JOBS[which]], capture_output=True, text=True)
     print(json.dumps({"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-400:]}))
+
+
+# ---- Pause everything (holidays). pause.json remembers which jobs were on so resume restores exactly those.
+# Auto-resume is a small no-agent cron job (WATCHDOG) that only exists while a timed pause is active.
+PAUSE = OUTDIR / "pause.json"
+WATCHDOG = "SAS Sync auto-resume"
+
+
+def _cron(*args):
+    import os
+    r = subprocess.run([find_hermes(), "cron", *args], capture_output=True, text=True,
+                       env={**os.environ, "HERMES_HOME": str(HOME)})   # jobs live in the default home
+    return r.returncode == 0, (r.stdout + r.stderr)[-300:]
+
+
+def _watchdog_ids():
+    return [j.get("id") or j.get("job_id") for j in _load_json(HOME / "cron/jobs.json", {}).get("jobs", [])
+            if j.get("name") == WATCHDOG]
+
+
+def pause_info():
+    p = _load_json(PAUSE, {})
+    return {"paused": bool(p.get("paused")), "since": p.get("since"), "until": p.get("until"),
+            "jobs": p.get("jobs") or []}
+
+
+def cmd_pause(until=None):
+    """Pause every job that is currently on. until = epoch seconds to resume automatically (None = manual)."""
+    if until is not None and until <= time.time():
+        print(json.dumps({"ok": False, "output": "Resume time must be in the future"}))
+        return
+    st = _load_json(PAUSE, {})
+    errs = []
+    if not st.get("paused"):                 # already paused: keep the original job list, only change `until`
+        st = {"paused": True, "since": time.time(),
+              "jobs": [k for k, v in JOBS.items() if _job_info(v)["enabled"]]}
+    for k in st["jobs"]:
+        if _job_info(JOBS[k])["enabled"]:
+            ok, out = _cron("pause", JOBS[k])
+            if not ok:
+                errs.append(f"{k}: {out}")
+    st["until"] = until
+    OUTDIR.mkdir(parents=True, exist_ok=True)
+    PAUSE.write_text(json.dumps(st))
+    have = _watchdog_ids()
+    if until is None:
+        for i in have:
+            _cron("remove", i)
+    elif not have:
+        ok, out = _cron("create", "--name", WATCHDOG, "--deliver", "local", "--no-agent",
+                        "--script", "sas_pause_tick.sh", "*/15 * * * *")
+        if not ok:
+            errs.append(f"auto-resume: {out}")
+    print(json.dumps({"ok": not errs, "output": "; ".join(errs)}))
+
+
+def _resume():
+    st = _load_json(PAUSE, {})
+    errs = []
+    for k in st.get("jobs") or []:
+        if k in JOBS and not _job_info(JOBS[k])["enabled"]:
+            ok, out = _cron("resume", JOBS[k])
+            if not ok:
+                errs.append(f"{k}: {out}")
+    if not errs:
+        PAUSE.unlink(missing_ok=True)
+    return errs
+
+
+def cmd_resume():
+    errs = _resume()
+    for i in _watchdog_ids():
+        _cron("remove", i)
+    print(json.dumps({"ok": not errs, "output": "; ".join(errs)}))
+
+
+def cmd_pause_tick():
+    """Run by the WATCHDOG job every 15 min; silent until the pause is over."""
+    st = _load_json(PAUSE, {})
+    if st.get("paused") and not (st.get("until") and time.time() >= st["until"]):
+        return
+    errs = _resume() if st.get("paused") else []
+    if errs:                                  # keep the watchdog so the next tick retries
+        print("SAS Sync auto-resume failed: " + "; ".join(errs))
+        return
+    if st.get("paused"):
+        notify("SAS Sync", "Automatic checks are back on.", group="sas-pause")
+        print("SAS Sync resumed automatic checks.")
+    # Remove ourselves from a detached process, after this run has been recorded.
+    for i in _watchdog_ids():
+        subprocess.Popen(["/bin/sh", "-c", 'sleep 90; "$0" cron remove "$1"', find_hermes(), i],
+                         start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
 <style>
@@ -412,4 +505,7 @@ if __name__ == "__main__":
     elif cmd == "list": cmd_list()
     elif cmd == "regen": cmd_regen(a[1])
     elif cmd == "schedule": cmd_schedule(a[1] == "on", a[2] if len(a) > 2 else "bulletin")
+    elif cmd == "pause": cmd_pause(float(a[1]) if len(a) > 1 else None)   # pause [RESUME_AT_EPOCH]
+    elif cmd == "resume": cmd_resume()
+    elif cmd == "pause-tick": cmd_pause_tick()
     elif cmd == "config": print(json.dumps(load_config()))
